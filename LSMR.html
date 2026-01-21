@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Virtual LMSR + Parimutuel Market (Correct)</title>
+
+<style>
+body {
+  font-family: Inter, system-ui, sans-serif;
+  background: #f8fafc;
+  padding: 24px;
+  color: #0f172a;
+}
+
+h1 { margin-bottom: 10px; }
+h2 { margin-top: 30px; }
+
+.card {
+  background: white;
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 16px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.06);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+
+input, select, button {
+  width: 100%;
+  padding: 8px;
+  margin-top: 4px;
+  margin-bottom: 8px;
+}
+
+button {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.buy { background: #2563eb; color: white; }
+.sell { background: #f97316; color: white; }
+.resolve-yes { background: #22c55e; color: white; }
+.resolve-no { background: #ef4444; color: white; }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+th, td {
+  border-bottom: 1px solid #e5e7eb;
+  padding: 6px;
+}
+
+.yes { color: #16a34a; font-weight: bold; }
+.no { color: #dc2626; font-weight: bold; }
+
+.tooltip {
+  border-bottom: 1px dotted #64748b;
+  cursor: help;
+}
+</style>
+</head>
+
+<body>
+
+<h1>📊 Virtual LMSR + Parimutuel Prediction Market</h1>
+
+<div class="grid">
+
+<div class="card">
+<h2>Market Parameters</h2>
+<label>b (liquidity / price smoothness)</label>
+<input id="b" type="number" value="2000">
+
+<label>Share scale (unit conversion)</label>
+<input id="scale" type="number" value="0.001" step="0.001">
+
+<button onclick="resetMarket()">Reset Market</button>
+</div>
+
+<div class="card">
+<h2>Trade</h2>
+<label>User</label>
+<input id="user" value="Alice">
+
+<label>Side</label>
+<select id="side">
+  <option value="YES">YES</option>
+  <option value="NO">NO</option>
+</select>
+
+<label>Amount ($)</label>
+<input id="amount" type="number" value="1000">
+
+<button class="buy" onclick="buy()">Buy</button>
+<button class="sell" onclick="sell()">Sell (Early Exit)</button>
+</div>
+
+</div>
+
+<div class="card">
+<h2>Market State</h2>
+<div id="state"></div>
+</div>
+
+<div class="card">
+<h2>Trades</h2>
+<table id="tradeTable">
+<tr>
+<th>User</th><th>Action</th><th>Side</th><th>Money</th><th>Shares</th>
+</tr>
+</table>
+</div>
+
+<div class="card">
+<h2>Resolve Market</h2>
+<button class="resolve-yes" onclick="resolve('YES')">Resolve YES</button>
+<button class="resolve-no" onclick="resolve('NO')">Resolve NO</button>
+<div id="payouts"></div>
+</div>
+
+<script>
+let market;
+
+/* ---------- CORE LMSR MATH ---------- */
+
+function cost(qY, qN) {
+  const b = market.b;
+  return b * Math.log(Math.exp(qY / b) + Math.exp(qN / b));
+}
+
+function priceYes() {
+  const eY = Math.exp(market.qYes / market.b);
+  const eN = Math.exp(market.qNo / market.b);
+  return eY / (eY + eN);
+}
+
+/* ---------- PROPER ΔQ SOLVER ---------- */
+
+function solveDeltaQ(isYes, money) {
+  const oldCost = cost(market.qYes, market.qNo);
+
+  let lo = 0;
+  let hi = market.scale;
+
+  // Expand hi until cost difference is enough
+  while (true) {
+    const testCost = isYes
+      ? cost(market.qYes + hi, market.qNo)
+      : cost(market.qYes, market.qNo + hi);
+
+    if (testCost - oldCost >= money) break;
+    hi *= 2;
+  }
+
+  // Binary search
+  for (let i = 0; i < 50; i++) {
+    const mid = (lo + hi) / 2;
+    const midCost = isYes
+      ? cost(market.qYes + mid, market.qNo)
+      : cost(market.qYes, market.qNo + mid);
+
+    if (midCost - oldCost > money) hi = mid;
+    else lo = mid;
+  }
+
+  return lo;
+}
+
+/* ---------- MARKET LOGIC ---------- */
+
+function resetMarket() {
+  market = {
+    b: Number(b.value),
+    scale: Number(scale.value),
+    qYes: 0,
+    qNo: 0,
+    yesPot: 0,
+    noPot: 0,
+    users: {},
+    resolved: false
+  };
+
+  tradeTable.innerHTML =
+    "<tr><th>User</th><th>Action</th><th>Side</th><th>Money</th><th>Shares</th></tr>";
+  payouts.innerHTML = "";
+  render();
+}
+
+function buy() {
+  if (market.resolved) return alert("Market resolved");
+
+  const u = user.value;
+  const sideVal = side.value;
+  const money = Number(amount.value);
+
+  if (!market.users[u]) market.users[u] = { yes: 0, no: 0 };
+
+  const dq = solveDeltaQ(sideVal === "YES", money);
+
+  if (sideVal === "YES") {
+    market.qYes += dq;
+    market.yesPot += money;
+    market.users[u].yes += dq;
+  } else {
+    market.qNo += dq;
+    market.noPot += money;
+    market.users[u].no += dq;
+  }
+
+  logTrade(u, "BUY", sideVal, money, dq);
+  render();
+}
+
+function sell() {
+  if (market.resolved) return alert("Market resolved");
+
+  const u = user.value;
+  const sideVal = side.value;
+  if (!market.users[u]) return alert("No position");
+
+  const shares = market.users[u][sideVal === "YES" ? "yes" : "no"];
+  if (shares <= 0) return alert("No shares to sell");
+
+  const oldCost = cost(market.qYes, market.qNo);
+  const newCost = sideVal === "YES"
+    ? cost(market.qYes - shares, market.qNo)
+    : cost(market.qYes, market.qNo - shares);
+
+  const refund = oldCost - newCost;
+
+  if (sideVal === "YES") {
+    market.qYes -= shares;
+    market.yesPot -= refund;
+    market.users[u].yes = 0;
+  } else {
+    market.qNo -= shares;
+    market.noPot -= refund;
+    market.users[u].no = 0;
+  }
+
+  logTrade(u, "SELL", sideVal, refund, shares);
+  render();
+}
+
+function resolve(outcome) {
+  market.resolved = true;
+
+  const totalPool = market.yesPot + market.noPot;
+  let totalShares = 0;
+
+  for (const u in market.users) {
+    totalShares += market.users[u][outcome === "YES" ? "yes" : "no"];
+  }
+
+  let html = `<h3>Winner: ${outcome}</h3><table><tr><th>User</th><th>Payout</th></tr>`;
+  for (const u in market.users) {
+    const s = market.users[u][outcome === "YES" ? "yes" : "no"];
+    const payout = totalShares > 0 ? (s / totalShares) * totalPool : 0;
+    html += `<tr><td>${u}</td><td>$${payout.toFixed(2)}</td></tr>`;
+  }
+  html += "</table>";
+
+  payouts.innerHTML = html;
+}
+
+/* ---------- UI ---------- */
+
+function logTrade(u, a, s, m, sh) {
+  const r = tradeTable.insertRow(1);
+  r.innerHTML = `
+    <td>${u}</td>
+    <td>${a}</td>
+    <td class="${s === "YES" ? "yes" : "no"}">${s}</td>
+    <td>$${m.toFixed(2)}</td>
+    <td>${sh.toFixed(6)}</td>
+  `;
+}
+
+function render() {
+  const pYes = priceYes();
+  state.innerHTML = `
+    <p><span class="tooltip" title="Internal pressure units">qYES</span>: ${market.qYes.toFixed(6)}
+    | <span class="tooltip" title="Internal pressure units">qNO</span>: ${market.qNo.toFixed(6)}</p>
+    <p><span class="tooltip" title="LMSR marginal price">YES Price</span>: ${pYes.toFixed(6)}
+    | NO Price: ${(1 - pYes).toFixed(6)}</p>
+    <p><span class="tooltip" title="Real pooled funds">YES Pot</span>: $${market.yesPot.toFixed(2)}
+    | NO Pot: $${market.noPot.toFixed(2)}</p>
+  `;
+}
+
+resetMarket();
+</script>
+
+</body>
+</html>
