@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Advanced AMM V1 Visualizer</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root { --primary: #ff007a; --secondary: #2172e5; --bg: #f0f2f5; --card: #ffffff; --text: #1a1a1a; --green: #27ae60; --red: #eb5757; }
+        body { font-family: 'Inter', -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 20px; line-height: 1.5; }
+        .grid { display: grid; grid-template-columns: 420px 1fr; gap: 24px; max-width: 1400px; margin: auto; }
+        .card { background: var(--card); padding: 24px; border-radius: 20px; box-shadow: 0 10px 25px rgba(0,0,0,0.03); margin-bottom: 24px; border: 1px solid rgba(0,0,0,0.05); }
+        h2 { margin: 0 0 16px 0; font-size: 0.9rem; color: #666; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; }
+        
+        /* Stats Styling */
+        .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .stat-box { background: #f8f9fb; padding: 16px; border-radius: 12px; border: 1px solid #edf0f2; transition: transform 0.2s; }
+        .stat-box:hover { transform: translateY(-2px); }
+        .stat-box small { color: #888; font-size: 0.75rem; display: block; margin-bottom: 4px; }
+        .stat-box b { font-size: 1.2rem; color: #111; }
+
+        input, select { width: 100%; padding: 12px; margin: 8px 0; border: 2px solid #eee; border-radius: 10px; box-sizing: border-box; font-size: 1rem; transition: border-color 0.2s; }
+        input:focus { border-color: var(--secondary); outline: none; }
+        button { width: 100%; padding: 14px; border: none; border-radius: 12px; cursor: pointer; font-weight: 700; margin-top: 10px; transition: filter 0.2s; }
+        button:active { transform: scale(0.98); }
+        .btn-primary { background: var(--primary); color: white; }
+        .btn-secondary { background: var(--secondary); color: white; }
+        
+        .history-container { max-height: 300px; overflow-y: auto; border-radius: 12px; border: 1px solid #eee; }
+        .history-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+        .history-table th { text-align: left; padding: 12px; background: #fafafa; position: sticky; top: 0; color: #666; }
+        .history-table td { padding: 12px; border-bottom: 1px solid #f0f0f0; }
+
+        .price-tag { display: inline-block; background: #eef2ff; padding: 6px 12px; border-radius: 30px; font-size: 0.85rem; font-weight: 600; color: #4338ca; margin-right: 8px; border: 1px solid #c7d2fe; }
+        
+        #setup-overlay { position: fixed; inset: 0; background: rgba(255,255,255,0.98); z-index: 1000; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(5px); }
+        .hidden { display: none !important; }
+        .user-badge { font-size: 0.7rem; padding: 2px 6px; border-radius: 4px; background: #eee; vertical-align: middle; margin-left: 5px; }
+        .placeholder-view { text-align: center; color: #999; padding: 20px; border: 2px dashed #eee; border-radius: 12px; }
+    </style>
+</head>
+<body>
+
+<div id="setup-overlay">
+    <div class="card" style="width: 450px;">
+        <h1 style="margin:0 0 10px 0; color: var(--secondary)">🚀 Create Market</h1>
+        <p style="color:#666; margin-bottom: 20px;">Define tokens and initial liquidity for the V1 Pool.</p>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px">
+            <input type="text" id="p-tknA" placeholder="Token A (e.g. ETH)">
+            <input type="text" id="p-tknB" placeholder="Token B (e.g. USDC)">
+        </div>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px">
+            <input type="number" id="p-x" placeholder="Initial A Amount">
+            <input type="number" id="p-y" placeholder="Initial B Amount">
+        </div>
+        <label style="font-size: 0.8rem; font-weight: bold; color: #444;">Trading Fee (%)</label>
+        <input type="number" id="p-fee" value="0.3" step="0.1">
+        <button class="btn-primary" onclick="initPool()">Initialize Exchange</button>
+    </div>
+</div>
+
+<div class="grid">
+    <div class="left-col">
+        <div class="card">
+            <h1 id="disp-pool-name" style="margin:0; font-size: 1.8rem; letter-spacing: -0.5px;">-</h1>
+            <div id="price-container" style="margin: 15px 0;">
+                <span class="price-tag" id="price-a-b">Price A</span>
+                <span class="price-tag" id="price-b-a">Price B</span>
+            </div>
+            <div class="stat-grid">
+                <div class="stat-box"><small id="lbl-resA">Reserve A</small><b id="res-a">0</b></div>
+                <div class="stat-box"><small id="lbl-resB">Reserve B</small><b id="res-b">0</b></div>
+                <div class="stat-box"><small>LP Token Supply</small><b id="res-lp">0</b></div>
+                <div class="stat-box"><small>Invariant (k)</small><b id="res-k">0</b></div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Swap Tokens</h2>
+            <input type="text" id="swap-user" placeholder="User Name (Auto-generating...)" style="background: #fdfdfd;">
+            <select id="swap-dir" onchange="previewSwap()">
+                <option value="ab" id="opt-ab">Token A → Token B</option>
+                <option value="ba" id="opt-ba">Token B → Token A</option>
+            </select>
+            <input type="number" id="swap-amt" placeholder="Input Amount" oninput="previewSwap()">
+            <div id="swap-info" style="font-size: 0.85rem; background: #fffbeb; padding: 12px; border-radius: 10px; color: #92400e; border: 1px solid #fef3c7;">
+                Receive: 0.00 <br> Fee: 0.00
+            </div>
+            <button class="btn-primary" onclick="doSwap()">Execute Swap</button>
+        </div>
+
+        <div class="card">
+            <h2>Add Liquidity</h2>
+            <input type="text" id="add-user" placeholder="Provider Name" style="background: #fdfdfd;">
+            <div style="display:flex; gap:10px; align-items:center;">
+                <input type="number" id="add-a" placeholder="Amount A" oninput="syncAdd('a')">
+                <span id="lbl-addA" style="font-weight:bold; width: 60px;">A</span>
+            </div>
+            <div style="display:flex; gap:10px; align-items:center;">
+                <input type="number" id="add-b" placeholder="Amount B" oninput="syncAdd('b')">
+                <span id="lbl-addB" style="font-weight:bold; width: 60px;">B</span>
+            </div>
+            <button class="btn-secondary" onclick="doAddLiquidity()">Provide Liquidity</button>
+        </div>
+    </div>
+
+    <div class="right-col">
+        <div class="card">
+            <h2>LP Portfolio Management</h2>
+            <select id="lp-selector" onchange="updateLPView()">
+                <option value="">-- View Global LP Stats --</option>
+            </select>
+            
+            <div id="lp-global-view" class="placeholder-view">
+                <p>Select a specific LP from the dropdown to manage their position or view detailed IL analysis.</p>
+                <div style="display:flex; justify-content: space-around; font-size: 0.9rem;">
+                    <div>Active LPs: <b id="total-lp-count">0</b></div>
+                    <div>Value of 1 LP: <b id="single-lp-val">0</b></div>
+                </div>
+            </div>
+
+            <div id="lp-details" class="hidden" style="margin-top: 20px;">
+                <div class="stat-grid" style="grid-template-columns: repeat(3, 1fr);">
+                    <div class="stat-box"><small>LP Tokens</small><b id="lp-bal">0</b></div>
+                    <div class="stat-box"><small>Pool Share</small><b id="lp-share">0%</b></div>
+                    <div class="stat-box" id="lp-val-box"><small>Position Value</small><b id="lp-val">0</b></div>
+                </div>
+                <div style="margin: 15px 0; padding: 15px; background: #f0f9ff; border-radius: 12px; font-size: 0.9rem;">
+                    🏦 <b>Claimable:</b> <span id="lp-claimable"></span><br>
+                    📊 <span id="lp-pnl-text"></span>
+                </div>
+                <div style="display: flex; gap: 12px; align-items: center;">
+                    <div style="flex-grow: 1;">
+                        <small style="color:#888">Withdraw Percentage</small>
+                        <input type="number" id="rem-percent" value="100" max="100" style="margin: 0;">
+                    </div>
+                    <button class="btn-secondary" style="background:#ef4444; width: 140px;" onclick="doRemoveLiquidity()">Withdraw</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Real-time Bonding Curve</h2>
+            <canvas id="curveChart" height="110"></canvas>
+        </div>
+
+        <div class="card">
+            <h2>Transaction Ledger</h2>
+            <div class="history-container">
+                <table class="history-table">
+                    <thead>
+                        <tr><th>User</th><th>Action</th><th>Detail</th><th>Fee Paid</th></tr>
+                    </thead>
+                    <tbody id="history-log"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let pool = { 
+        nameA: "A", nameB: "B", 
+        resA: 0, resB: 0, 
+        lpTotal: 0, k: 0, fee: 0, 
+        lps: [] 
+    };
+    let globalUserIdx = 1;
+    let chart;
+
+    function initPool() {
+        const nameA = document.getElementById('p-tknA').value || "ETH";
+        const nameB = document.getElementById('p-tknB').value || "USDC";
+        const a = parseFloat(document.getElementById('p-x').value);
+        const b = parseFloat(document.getElementById('p-y').value);
+        const fee = parseFloat(document.getElementById('p-fee').value) / 100;
+
+        if (a > 0 && b > 0) {
+            pool.nameA = nameA;
+            pool.nameB = nameB;
+            pool.resA = a;
+            pool.resB = b;
+            pool.fee = fee;
+            pool.k = a * b;
+            pool.lpTotal = Math.sqrt(a * b);
+            
+            addLPRecord("Pool Creator", a, b, pool.lpTotal);
+            
+            document.getElementById('setup-overlay').classList.add('hidden');
+            document.getElementById('disp-pool-name').innerText = `${nameA} / ${nameB} Liquidity Pool`;
+            
+            // Update labels
+            document.getElementById('lbl-resA').innerText = `Reserve ${nameA}`;
+            document.getElementById('lbl-resB').innerText = `Reserve ${nameB}`;
+            document.getElementById('opt-ab').innerText = `${nameA} → ${nameB}`;
+            document.getElementById('opt-ba').innerText = `${nameB} → ${nameA}`;
+            document.getElementById('lbl-addA').innerText = nameA;
+            document.getElementById('lbl-addB').innerText = nameB;
+
+            generateNewUserNames();
+            updateUI();
+        }
+    }
+
+    function generateNewUserNames() {
+        document.getElementById('swap-user').value = `Trader #${globalUserIdx}`;
+        document.getElementById('add-user').value = `Provider #${globalUserIdx}`;
+    }
+
+    function addLPRecord(name, amtA, amtB, lpTokens) {
+        // Check if user already exists
+        let existing = pool.lps.find(l => l.name.toLowerCase() === name.toLowerCase());
+        if (existing) {
+            existing.lpTokens += lpTokens;
+            existing.initialA += amtA;
+            existing.initialB += amtB;
+        } else {
+            pool.lps.push({
+                id: `u_${Date.now()}_${Math.random()}`,
+                name: name,
+                lpTokens: lpTokens,
+                initialA: amtA,
+                initialB: amtB
+            });
+        }
+        updateLPSelector();
+    }
+
+    function updateLPSelector() {
+        const sel = document.getElementById('lp-selector');
+        const currentVal = sel.value;
+        sel.innerHTML = '<option value="">-- View Global LP Stats --</option>';
+        pool.lps.forEach(lp => {
+            const opt = document.createElement('option');
+            opt.value = lp.id;
+            opt.innerText = lp.name;
+            sel.appendChild(opt);
+        });
+        sel.value = currentVal;
+    }
+
+    function updateUI() {
+        document.getElementById('res-a').innerText = pool.resA.toLocaleString(undefined, {maximumFractionDigits:2});
+        document.getElementById('res-b').innerText = pool.resB.toLocaleString(undefined, {maximumFractionDigits:2});
+        document.getElementById('res-lp').innerText = pool.lpTotal.toLocaleString(undefined, {maximumFractionDigits:2});
+        document.getElementById('res-k').innerText = (pool.resA * pool.resB).toLocaleString(undefined, {maximumFractionDigits:0});
+        
+        document.getElementById('price-a-b').innerText = `1 ${pool.nameA} = ${(pool.resB / pool.resA).toFixed(4)} ${pool.nameB}`;
+        document.getElementById('price-b-a').innerText = `1 ${pool.nameB} = ${(pool.resA / pool.resB).toFixed(4)} ${pool.nameA}`;
+
+        document.getElementById('total-lp-count').innerText = pool.lps.length;
+        document.getElementById('single-lp-val').innerText = `${((pool.resB * 2) / pool.lpTotal).toFixed(4)} ${pool.nameB}`;
+
+        updateLPView();
+        renderChart();
+    }
+
+    function syncAdd(source) {
+        const ratio = pool.resB / pool.resA;
+        if (source === 'a') {
+            const val = parseFloat(document.getElementById('add-a').value);
+            document.getElementById('add-b').value = (val * ratio).toFixed(4);
+        } else {
+            const val = parseFloat(document.getElementById('add-b').value);
+            document.getElementById('add-a').value = (val / ratio).toFixed(4);
+        }
+    }
+
+    function doAddLiquidity() {
+        const name = document.getElementById('add-user').value || `User #${globalUserIdx}`;
+        const aIn = parseFloat(document.getElementById('add-a').value);
+        const bIn = parseFloat(document.getElementById('add-b').value);
+        if (isNaN(aIn) || aIn <= 0) return;
+
+        const lpMinted = (aIn / pool.resA) * pool.lpTotal;
+        pool.resA += aIn;
+        pool.resB += bIn;
+        pool.lpTotal += lpMinted;
+        
+        addLPRecord(name, aIn, bIn, lpMinted);
+        logAction(name, "Provide Liquidity", `+${aIn.toFixed(2)} ${pool.nameA} / +${bIn.toFixed(2)} ${pool.nameB}`, "-");
+        
+        globalUserIdx++;
+        generateNewUserNames();
+        updateUI();
+    }
+
+    function previewSwap() {
+        const amt = parseFloat(document.getElementById('swap-amt').value);
+        if (!amt || amt <= 0) return;
+        const dir = document.getElementById('swap-dir').value;
+        const feeAmt = amt * pool.fee;
+        const netAmt = amt - feeAmt;
+        let out = (dir === 'ab') ? (pool.resB * netAmt) / (pool.resA + netAmt) : (pool.resA * netAmt) / (pool.resB + netAmt);
+        document.getElementById('swap-info').innerHTML = `Receive: <b>${out.toFixed(4)} ${(dir === 'ab' ? pool.nameB : pool.nameA)}</b><br>Fee: ${feeAmt.toFixed(4)} ${(dir === 'ab' ? pool.nameA : pool.nameB)}`;
+    }
+
+    function doSwap() {
+        const name = document.getElementById('swap-user').value || `User #${globalUserIdx}`;
+        const amt = parseFloat(document.getElementById('swap-amt').value);
+        const dir = document.getElementById('swap-dir').value;
+        if (isNaN(amt) || amt <= 0) return;
+
+        const feeAmt = amt * pool.fee;
+        const netAmt = amt - feeAmt;
+        
+        if (dir === 'ab') {
+            const out = (pool.resB * netAmt) / (pool.resA + netAmt);
+            pool.resA += amt;
+            pool.resB -= out;
+            logAction(name, "Swap", `${amt} ${pool.nameA} → ${out.toFixed(2)} ${pool.nameB}`, `${feeAmt.toFixed(3)} ${pool.nameA}`);
+        } else {
+            const out = (pool.resA * netAmt) / (pool.resB + netAmt);
+            pool.resB += amt;
+            pool.resA -= out;
+            logAction(name, "Swap", `${amt} ${pool.nameB} → ${out.toFixed(2)} ${pool.nameA}`, `${feeAmt.toFixed(3)} ${pool.nameB}`);
+        }
+        
+        globalUserIdx++;
+        generateNewUserNames();
+        updateUI();
+    }
+
+    function updateLPView() {
+        const lpId = document.getElementById('lp-selector').value;
+        const detailBox = document.getElementById('lp-details');
+        const globalBox = document.getElementById('lp-global-view');
+
+        if (!lpId) {
+            detailBox.classList.add('hidden');
+            globalBox.classList.remove('hidden');
+            return;
+        }
+        
+        detailBox.classList.remove('hidden');
+        globalBox.classList.add('hidden');
+
+        const lp = pool.lps.find(l => l.id === lpId);
+        if (!lp) return;
+
+        const share = lp.lpTokens / pool.lpTotal;
+        const currentA = share * pool.resA;
+        const currentB = share * pool.resB;
+        const priceNow = pool.resB / pool.resA;
+        const hodlValue = lp.initialB + (lp.initialA * priceNow);
+        const poolValue = currentB + (currentA * priceNow);
+        const diff = poolValue - hodlValue;
+
+        document.getElementById('lp-bal').innerText = lp.lpTokens.toFixed(2);
+        document.getElementById('lp-share').innerText = (share * 100).toFixed(2) + "%";
+        document.getElementById('lp-val').innerText = poolValue.toFixed(2) + ` ${pool.nameB}`;
+        document.getElementById('lp-claimable').innerText = `${currentA.toFixed(2)} ${pool.nameA} & ${currentB.toFixed(2)} ${pool.nameB}`;
+        
+        const pnlEl = document.getElementById('lp-pnl-text');
+        pnlEl.className = diff >= 0 ? 'profit' : 'red';
+        pnlEl.style.color = diff >= 0 ? 'var(--green)' : 'var(--red)';
+        pnlEl.innerHTML = `<b>Net Result:</b> ${diff >= 0 ? '+' : ''}${diff.toFixed(2)} ${pool.nameB} compared to holding.`;
+    }
+
+    function doRemoveLiquidity() {
+        const lpId = document.getElementById('lp-selector').value;
+        const pct = parseFloat(document.getElementById('rem-percent').value) / 100;
+        const lpIdx = pool.lps.findIndex(l => l.id === lpId);
+        const lp = pool.lps[lpIdx];
+
+        const burnAmt = lp.lpTokens * pct;
+        const outA = (burnAmt / pool.lpTotal) * pool.resA;
+        const outB = (burnAmt / pool.lpTotal) * pool.resB;
+
+        pool.resA -= outA;
+        pool.resB -= outB;
+        pool.lpTotal -= burnAmt;
+        lp.lpTokens -= burnAmt;
+
+        logAction(lp.name, "Withdraw Liquidity", `Burned ${burnAmt.toFixed(2)} LP for ${outA.toFixed(2)}A/${outB.toFixed(2)}B`, "-");
+        if (lp.lpTokens <= 0.001) {
+            pool.lps.splice(lpIdx, 1);
+            document.getElementById('lp-selector').value = "";
+        }
+        updateLPSelector();
+        updateUI();
+    }
+
+    function logAction(user, action, detail, fee) {
+        const row = `<tr><td><b>${user}</b></td><td>${action}</td><td>${detail}</td><td>${fee}</td></tr>`;
+        document.getElementById('history-log').insertAdjacentHTML('afterbegin', row);
+    }
+
+    function renderChart() {
+        const data = [];
+        const k = pool.resA * pool.resB;
+        const startX = pool.resA * 0.3;
+        const endX = pool.resA * 2.2;
+        
+        for (let x = startX; x <= endX; x += (endX - startX) / 60) {
+            data.push({x: x, y: k / x});
+        }
+
+        chart.data.datasets[0].data = data;
+        chart.data.datasets[1].data = [{x: pool.resA, y: pool.resB}];
+        
+        // Update Axis Labels
+        chart.options.scales.x.title.text = `Reserve ${pool.nameA}`;
+        chart.options.scales.y.title.text = `Reserve ${pool.nameB}`;
+        chart.update('none');
+    }
+
+    const ctx = document.getElementById('curveChart').getContext('2d');
+    chart = new Chart(ctx, {
+        type: 'scatter',
+        data: {
+            datasets: [
+                { label: 'Bonding Curve', data: [], showLine: true, borderColor: '#2172e5', borderWidth: 3, pointRadius: 0, tension: 0.4 },
+                { label: 'Current Liquidity Point', data: [], backgroundColor: '#ff007a', pointRadius: 8, pointHoverRadius: 10, borderWidth: 3, borderColor: '#fff' }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: true,
+            scales: {
+                x: { display: true, grid: { color: '#f0f0f0' }, title: { display: true, text: 'Token A', font: { weight: 'bold' } } },
+                y: { display: true, grid: { color: '#f0f0f0' }, title: { display: true, text: 'Token B', font: { weight: 'bold' } } }
+            },
+            plugins: { legend: { display: false }, tooltip: { backgroundColor: '#1a1a1a' } }
+        }
+    });
+</script>
+</body>
+</html>
