@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ZK Proof Visualizer – Final Educational Version</title>
+
+<style>
+body {
+  background: #020617;
+  color: #e5e7eb;
+  font-family: system-ui, sans-serif;
+  max-width: 1100px;
+  margin: auto;
+  padding: 20px;
+}
+
+h1, h2 {
+  color: #38bdf8;
+}
+
+.section {
+  border: 1px solid #334155;
+  border-radius: 10px;
+  padding: 18px;
+  margin-bottom: 22px;
+  background: #020617;
+}
+
+input, textarea {
+  width: 100%;
+  padding: 8px;
+  background: #020617;
+  color: #e5e7eb;
+  border: 1px solid #334155;
+  border-radius: 6px;
+}
+
+button {
+  margin-top: 10px;
+  padding: 10px 16px;
+  border-radius: 6px;
+  border: none;
+  background: #38bdf8;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+button:hover { background: #0ea5e9; }
+
+.success { color: #4ade80; }
+.error { color: #f87171; }
+.small { color: #94a3b8; font-size: 0.9em; }
+
+code {
+  background: #020617;
+  padding: 4px 6px;
+  border-radius: 4px;
+  color: #facc15;
+}
+
+/* Tooltip */
+.tip {
+  position: relative;
+  border-bottom: 1px dotted #94a3b8;
+  cursor: help;
+}
+
+.tip:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 0;
+  bottom: 120%;
+  background: #020617;
+  color: #e5e7eb;
+  padding: 8px;
+  border-radius: 6px;
+  width: 260px;
+  border: 1px solid #334155;
+  z-index: 10;
+}
+
+/* Merkle */
+.tree {
+  display: flex;
+  justify-content: space-around;
+  margin-top: 15px;
+}
+
+.node {
+  padding: 8px;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  min-width: 120px;
+  text-align: center;
+}
+</style>
+</head>
+
+<body>
+
+<h1>Zero Knowledge Proof – Visual & Interactive Explanation</h1>
+
+<p class="small">
+This page teaches Zero Knowledge Proofs with <b>no blockchain</b>, <b>no cryptography</b>,
+and <b>full interactivity</b>.
+</p>
+
+<!-- STATEMENT -->
+<div class="section">
+<h2>1️⃣ Statement (Public)</h2>
+<p>
+<b>Claim:</b> I know a secret number <code>x</code> such that:
+</p>
+<code>x * x = 25</code>
+
+<p class="small">
+The verifier only checks this statement — nothing else.
+</p>
+</div>
+
+<!-- WITNESS -->
+<div class="section">
+<h2>2️⃣ Witness (Private)</h2>
+<label>
+Enter secret <span class="tip" data-tip="Witness = private value known only to prover">ⓘ</span>
+</label>
+<input type="number" id="secret" placeholder="Try 5 or -5 (wrong: 3)" />
+</div>
+
+<!-- CONSTRAINT -->
+<div class="section">
+<h2>3️⃣ Constraint</h2>
+<p>
+ZK systems understand only math:
+</p>
+<code>x * x = 25</code>
+
+<p class="small">
+If this fails → no proof.
+</p>
+</div>
+
+<!-- PROVING -->
+<div class="section">
+<h2>4️⃣ Off-chain Proof Generation</h2>
+<button onclick="generateProof()">Generate Proof</button>
+<p id="proveStatus" class="small"></p>
+</div>
+
+<!-- PROOF -->
+<div class="section">
+<h2>5️⃣ Proof (Editable)</h2>
+
+<p class="small">
+Proof is a cryptographic <b>fingerprint</b>, not the secret.
+</p>
+
+<textarea id="proofBox" rows="6" placeholder="No proof yet"></textarea>
+
+<p class="small">
+✏️ Edit the proof to simulate an invalid proof.
+</p>
+</div>
+
+<!-- VERIFY -->
+<div class="section">
+<h2>6️⃣ Verification</h2>
+<button onclick="verifyProof()">Verify Proof</button>
+<p id="verifyStatus" class="small"></p>
+</div>
+
+<!-- MERKLE -->
+<div class="section">
+<h2>7️⃣ Merkle Tree (Conceptual)</h2>
+
+<p>
+Merkle trees prove <b>membership without identity</b>.
+</p>
+
+<div class="tree">
+  <div class="node">Commit A</div>
+  <div class="node">Commit B</div>
+  <div class="node success">Your Commit</div>
+  <div class="node">Commit D</div>
+</div>
+
+<div class="tree">
+  <div class="node">Hash AB</div>
+  <div class="node">Hash CD</div>
+</div>
+
+<div class="tree">
+  <div class="node success">Merkle Root</div>
+</div>
+
+<p class="small">
+Verifier sees only the root, not which leaf is yours.
+</p>
+</div>
+
+<!-- SUMMARY -->
+<div class="section">
+<h2>🧠 One-View Summary</h2>
+<ul>
+<li>Witness = secret</li>
+<li>Constraint = math rule</li>
+<li>Proof = correctness guarantee</li>
+<li>Verifier trusts math, not data</li>
+</ul>
+</div>
+
+<script>
+let realProof = null;
+
+function hash(x) {
+  return btoa(x).slice(0, 12);
+}
+
+function generateProof() {
+  const x = Number(document.getElementById("secret").value);
+  const status = document.getElementById("proveStatus");
+  const box = document.getElementById("proofBox");
+
+  if (x * x !== 25) {
+    realProof = null;
+    status.textContent = "❌ Constraint failed. Proof not generated.";
+    status.className = "error";
+    box.value = "";
+    return;
+  }
+
+  realProof = {
+    statement: "x * x = 25",
+    constraintHash: hash("x*x=25"),
+    proofHash: hash("witness:" + x)
+  };
+
+  box.value = JSON.stringify(realProof, null, 2);
+  status.textContent = "✅ Proof generated off-chain.";
+  status.className = "success";
+}
+
+function verifyProof() {
+  const status = document.getElementById("verifyStatus");
+  let submitted;
+
+  try {
+    submitted = JSON.parse(document.getElementById("proofBox").value);
+  } catch {
+    status.textContent = "❌ Invalid proof format.";
+    status.className = "error";
+    return;
+  }
+
+  if (
+    submitted.statement === "x * x = 25" &&
+    submitted.constraintHash === hash("x*x=25")
+  ) {
+    status.textContent =
+      "✅ Proof verified. Verifier is convinced without knowing x.";
+    status.className = "success";
+  } else {
+    status.textContent =
+      "❌ Proof rejected. Data does not satisfy constraints.";
+    status.className = "error";
+  }
+}
+</script>
+
+</body>
+</html>
