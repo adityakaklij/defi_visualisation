@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Uniswap v3 Pro Simulator v2.0</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono&display=swap');
+        body { font-family: 'Inter', sans-serif; background: #0b0e14; color: #e2e8f0; }
+        .mono { font-family: 'JetBrains+Mono', monospace; }
+        .glass { background: rgba(23, 28, 38, 0.9); backdrop-filter: blur(12px); border: 1px solid #2d3748; }
+        .modal-overlay { background: rgba(0,0,0,0.9); z-index: 100; transition: opacity 0.3s; }
+        .hidden { display: none !important; }
+        input { background: #1a202c !important; border-color: #4a5568 !important; color: #fff !important; }
+        .token-tag { padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold; background: #334155; }
+    </style>
+</head>
+<body class="p-4">
+
+<div id="init-modal" class="fixed inset-0 flex items-center justify-center modal-overlay">
+    <div class="glass p-8 rounded-3xl max-w-md w-full shadow-2xl border-blue-500/50 text-center">
+        <div class="mb-4 inline-block p-4 rounded-full bg-blue-500/10">
+            <svg class="w-12 h-12 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+        </div>
+        <h2 class="text-2xl font-black mb-2 text-white">Setup Your v3 Pool</h2>
+        <p class="text-slate-400 text-sm mb-6">Define your assets and initial spot price to begin simulation.</p>
+        <div class="space-y-4 text-left">
+            <div class="grid grid-cols-2 gap-4">
+                <div>
+                    <label class="text-[10px] text-slate-500 uppercase font-bold px-1">Token 0 Name</label>
+                    <input id="init-t0" value="ETH" class="w-full p-3 rounded-xl border mt-1">
+                </div>
+                <div>
+                    <label class="text-[10px] text-slate-500 uppercase font-bold px-1">Token 1 Name</label>
+                    <input id="init-t1" value="USDC" class="w-full p-3 rounded-xl border mt-1">
+                </div>
+            </div>
+            <div>
+                <label class="text-[10px] text-slate-500 uppercase font-bold px-1">Initial Price (<span class="t1-lab">T1</span> per <span class="t0-lab">T0</span>)</label>
+                <input id="init-price" type="number" value="2500" class="w-full p-3 rounded-xl border mt-1">
+            </div>
+            <button onclick="startPool()" class="w-full bg-blue-600 hover:bg-blue-700 p-4 rounded-xl font-bold mt-2 shadow-lg shadow-blue-500/20 transition-all">Launch Protocol</button>
+        </div>
+    </div>
+</div>
+
+<div id="withdraw-modal" class="fixed inset-0 flex items-center justify-center modal-overlay hidden">
+    <div class="glass p-8 rounded-3xl max-w-2xl w-full shadow-2xl border-pink-500/30 overflow-hidden relative">
+        <div class="absolute top-0 right-0 p-4 opacity-10">
+            <svg class="w-32 h-32 text-pink-500" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2L2 12l10 10 10-10L12 2z"/></svg>
+        </div>
+        <h2 class="text-2xl font-black text-pink-400 mb-6" id="wd-title">Position Withdrawal</h2>
+        
+        <div class="grid grid-cols-2 gap-8 mb-8">
+            <div class="space-y-4">
+                <div>
+                    <p class="text-[10px] text-slate-500 uppercase font-bold">Initial Investment</p>
+                    <div id="wd-initial-details" class="text-sm font-mono text-slate-300 bg-black/30 p-3 rounded-xl"></div>
+                </div>
+                <div>
+                    <p class="text-[10px] text-slate-500 uppercase font-bold">Current Principal</p>
+                    <div id="wd-principal-details" class="text-sm font-mono text-emerald-400 bg-black/30 p-3 rounded-xl"></div>
+                </div>
+            </div>
+            <div class="space-y-4">
+                <div>
+                    <p class="text-[10px] text-slate-500 uppercase font-bold">Unclaimed Fees</p>
+                    <div id="wd-fee-details" class="text-sm font-mono text-yellow-400 bg-black/30 p-3 rounded-xl"></div>
+                </div>
+                <div>
+                    <p class="text-[10px] text-slate-500 uppercase font-bold">Calculated Liquidity (L)</p>
+                    <div id="wd-liq-value" class="text-sm font-mono text-blue-400 bg-black/30 p-3 rounded-xl"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="bg-pink-500/10 border border-pink-500/20 rounded-2xl p-4 mb-6">
+            <div class="flex justify-between items-center mb-1">
+                <span class="text-xs text-pink-300 font-bold uppercase">Total Exit Value</span>
+                <span class="text-xs text-slate-500 font-mono" id="wd-range-tag"></span>
+            </div>
+            <div class="text-2xl font-black text-white" id="wd-exit-total"></div>
+        </div>
+
+        <div class="flex gap-4">
+            <button onclick="closeWithdraw()" class="flex-1 px-6 py-4 rounded-xl bg-slate-800 font-bold">Cancel</button>
+            <button onclick="confirmWithdraw()" class="flex-2 px-12 py-4 rounded-xl bg-pink-600 font-black shadow-lg shadow-pink-500/20">CONFIRM BURN</button>
+        </div>
+    </div>
+</div>
+
+<div class="max-w-7xl mx-auto space-y-6">
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div class="glass p-5 rounded-2xl border-t-2 border-blue-500">
+            <label class="text-[10px] text-slate-500 uppercase font-black tracking-widest">Spot Price</label>
+            <div class="text-2xl font-black text-white mt-1"><span id="stat-price">0.00</span> <span class="text-xs text-slate-500 t1-lab"></span>/<span class="text-xs text-slate-500 t0-lab"></span></div>
+            <div class="text-[10px] font-mono text-blue-400/80 truncate mt-1">√P: <span id="stat-sqrtp">0</span></div>
+        </div>
+        <div class="glass p-5 rounded-2xl border-t-2 border-emerald-500">
+            <label class="text-[10px] text-slate-500 uppercase font-black tracking-widest">Pool Inventory</label>
+            <div class="text-sm font-bold text-emerald-400 mt-1" id="stat-res0">0.00 <span class="t0-lab"></span></div>
+            <div class="text-sm font-bold text-emerald-400" id="stat-res1">0.00 <span class="t1-lab"></span></div>
+        </div>
+        <div class="glass p-5 rounded-2xl border-t-2 border-purple-500">
+            <label class="text-[10px] text-slate-500 uppercase font-black tracking-widest">Protocol Stats</label>
+            <div class="text-[10px] font-mono text-purple-300 mt-1">FG0: <span id="stat-fg0" class="precise-fg">0</span></div>
+            <div class="text-[10px] font-mono text-purple-300">FG1: <span id="stat-fg1" class="precise-fg">0</span></div>
+            <div class="text-[10px] font-mono text-slate-500 mt-1">FEE TIER: 0.30%</div>
+        </div>
+        <div class="glass p-5 rounded-2xl border-t-2 border-pink-500">
+            <label class="text-[10px] text-slate-500 uppercase font-black tracking-widest">Current Liquidity (L)</label>
+            <div class="text-xl font-mono text-white mt-1 truncate" id="stat-l">0.000000</div>
+            <div class="text-[10px] text-pink-500 font-bold uppercase mt-1">Active Tick Engine</div>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div class="lg:col-span-4 space-y-6">
+            <div class="glass p-6 rounded-3xl">
+                <h3 class="text-pink-400 font-black uppercase text-xs mb-6 tracking-widest">Create Position</h3>
+                <div class="space-y-4">
+                    <div>
+                        <label class="text-[10px] text-slate-500 uppercase font-bold mb-1 block">Provider Identity</label>
+                        <input id="lp-user" placeholder="Name (e.g. Alice)" class="w-full p-3 rounded-xl text-sm">
+                    </div>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label class="text-[10px] text-slate-500 uppercase font-bold mb-1 block">Min Price</label>
+                            <input id="lp-min" type="number" class="p-3 rounded-xl text-sm w-full">
+                        </div>
+                        <div>
+                            <label class="text-[10px] text-slate-500 uppercase font-bold mb-1 block">Max Price</label>
+                            <input id="lp-max" type="number" class="p-3 rounded-xl text-sm w-full">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="text-[10px] text-slate-500 uppercase font-bold mb-1 block">Deposit <span class="t0-lab">T0</span></label>
+                        <input id="lp-amt" type="number" step="any" class="w-full p-3 rounded-xl text-sm">
+                    </div>
+                    <button onclick="addLP()" class="w-full bg-pink-600 hover:bg-pink-700 p-4 rounded-xl font-black text-xs uppercase tracking-widest transition-all">Add Liquidity</button>
+                </div>
+            </div>
+
+            <div class="glass p-6 rounded-3xl border-l-4 border-yellow-500">
+                <h3 class="text-yellow-500 font-black uppercase text-xs mb-6 tracking-widest">Instant Swap</h3>
+                <div class="space-y-4">
+                    <input id="sw-user" placeholder="Swapper Name" class="w-full p-3 rounded-xl text-sm">
+                    <div class="relative">
+                        <select id="sw-token" class="w-full p-3 pr-8 rounded-xl bg-black text-sm appearance-none cursor-pointer">
+                            <option value="0">Swap <span class="t0-lab">T0</span> → <span class="t1-lab">T1</span></option>
+                            <option value="1">Swap <span class="t1-lab">T1</span> → <span class="t0-lab">T0</span></option>
+                        </select>
+                        <div class="absolute right-3 top-3.5 pointer-events-none opacity-50">▼</div>
+                    </div>
+                    <input id="sw-amt" type="number" placeholder="Amount In" class="w-full p-3 rounded-xl text-sm" oninput="predictPrice()">
+                    <div class="p-4 bg-yellow-500/10 rounded-2xl border border-yellow-500/20">
+                        <p class="text-[10px] text-yellow-500 uppercase font-bold mb-1">Impact Preview</p>
+                        <div class="text-xs font-mono text-yellow-200" id="sw-prediction">Price shifts: ---</div>
+                    </div>
+                    <button onclick="runSwap()" class="w-full bg-yellow-600 hover:bg-yellow-700 p-4 rounded-xl font-black text-xs uppercase tracking-widest transition-all">Perform Swap</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="lg:col-span-8 space-y-6">
+            <div class="glass p-6 rounded-3xl h-64 overflow-hidden">
+                <canvas id="mainChart"></canvas>
+            </div>
+
+            <div class="glass rounded-3xl overflow-hidden">
+                <div class="p-4 bg-slate-800/50 flex justify-between items-center">
+                    <h4 class="text-xs font-black uppercase tracking-widest">Active NFT Positions</h4>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-xs text-left">
+                        <thead class="bg-slate-800/80 text-slate-500 uppercase">
+                            <tr>
+                                <th class="p-4">Owner</th>
+                                <th class="p-4">Range (<span class="t1-lab"></span>)</th>
+                                <th class="p-4 text-right">Liquidity Units</th>
+                                <th class="p-4 text-right">Fee Accrual</th>
+                                <th class="p-4 text-center">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="lp-rows" class="divide-y divide-slate-800"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="glass p-6 rounded-3xl">
+                <div class="flex justify-between items-center mb-4">
+                    <h4 class="text-xs font-black uppercase tracking-widest">Pool Transaction History</h4>
+                </div>
+                <div id="tx-history" class="h-48 overflow-y-auto space-y-2 pr-2 scrollbar-thin"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+// --- BIGINT MATH CONFIG ---
+const Q96 = BigInt(2) ** BigInt(96);
+const Q128 = BigInt(2) ** BigInt(128);
+const SCALE = 1e12; // 12 decimal places for math precision
+
+let pool = {
+    t0: "ETH", t1: "USDC",
+    price: 0, 
+    sqrtP: BigInt(0),
+    l: BigInt(0),
+    fg0: BigInt(0), fg1: BigInt(0),
+    res0: BigInt(0), res1: BigInt(0),
+    positions: [], history: []
+};
+
+// --- CORE UTILS ---
+const toBig = (v) => BigInt(Math.floor(parseFloat(v) * SCALE));
+const fromBig = (v) => Number(v) / SCALE;
+const sqrtPriceToBig = (p) => BigInt(Math.floor(Math.sqrt(p) * Number(Q96)));
+const bigSqrtToPrice = (sp) => (Number(sp) / Number(Q96)) ** 2;
+
+function startPool() {
+    pool.t0 = document.getElementById('init-t0').value || "T0";
+    pool.t1 = document.getElementById('init-t1').value || "T1";
+    pool.price = parseFloat(document.getElementById('init-price').value);
+    pool.sqrtP = sqrtPriceToBig(pool.price);
+    
+    // Update UI Labels
+    document.querySelectorAll('.t0-lab').forEach(el => el.innerText = pool.t0);
+    document.querySelectorAll('.t1-lab').forEach(el => el.innerText = pool.t1);
+    
+    document.getElementById('init-modal').classList.add('hidden');
+    addHistory(`🚀 Pool Online: <b>${pool.t0}/${pool.t1}</b> Initialized at <b>${pool.price.toFixed(4)}</b>`);
+    updateUI();
+}
+
+function updateUI() {
+    const curPrice = bigSqrtToPrice(pool.sqrtP);
+    document.getElementById('stat-price').innerText = curPrice.toFixed(6);
+    document.getElementById('stat-sqrtp').innerText = pool.sqrtP.toString();
+    document.getElementById('stat-fg0').innerText = (Number(pool.fg0) / Number(Q128)).toFixed(12);
+    document.getElementById('stat-fg1').innerText = (Number(pool.fg1) / Number(Q128)).toFixed(12);
+    document.getElementById('stat-l').innerText = fromBig(pool.l).toFixed(8);
+    
+    let r0 = BigInt(0), r1 = BigInt(0);
+    pool.positions.forEach(p => {
+        const [a0, a1] = getAssets(p, pool.sqrtP);
+        r0 += a0; r1 += a1;
+    });
+    pool.res0 = r0; pool.res1 = r1;
+    document.getElementById('stat-res0').innerHTML = `${fromBig(r0).toFixed(6)} <span class="text-[10px] opacity-50">${pool.t0}</span>`;
+    document.getElementById('stat-res1').innerHTML = `${fromBig(r1).toFixed(6)} <span class="text-[10px] opacity-50">${pool.t1}</span>`;
+
+    renderLPTables();
+    renderChart();
+}
+
+function getAssets(p, currentSqrtP) {
+    let sa = sqrtPriceToBig(p.pMin), sb = sqrtPriceToBig(p.pMax);
+    if (currentSqrtP <= sa) {
+        return [p.L * (sb - sa) * Q96 / (sa * sb), BigInt(0)];
+    } else if (currentSqrtP >= sb) {
+        return [BigInt(0), p.L * (sb - sa) / Q96];
+    } else {
+        return [
+            p.L * (sb - currentSqrtP) * Q96 / (currentSqrtP * sb),
+            p.L * (currentSqrtP - sa) / Q96
+        ];
+    }
+}
+
+function predictPrice() {
+    const amt = parseFloat(document.getElementById('sw-amt').value);
+    if (!amt || pool.l === BigInt(0)) return;
+    const isT0 = document.getElementById('sw-token').value === "0";
+    
+    let nextSqrtP;
+    if (isT0) { 
+        nextSqrtP = (pool.l * pool.sqrtP * Q96) / (pool.l * Q96 + toBig(amt) * pool.sqrtP);
+    } else { 
+        nextSqrtP = pool.sqrtP + (toBig(amt) * Q96 / pool.l);
+    }
+    const delta = ((bigSqrtToPrice(nextSqrtP) / bigSqrtToPrice(pool.sqrtP)) - 1) * 100;
+    document.getElementById('sw-prediction').innerText = `Est. Price: ${bigSqrtToPrice(nextSqrtP).toFixed(4)} (${delta > 0 ? '+' : ''}${delta.toFixed(2)}%)`;
+}
+
+function runSwap() {
+    const user = document.getElementById('sw-user').value || "User_" + (pool.history.length + 1);
+    const amtInValue = parseFloat(document.getElementById('sw-amt').value);
+    const amtIn = toBig(amtInValue);
+    const isT0 = document.getElementById('sw-token').value === "0";
+    const fee = amtIn * BigInt(3) / BigInt(1000); // 0.3%
+    const netIn = amtIn - fee;
+
+    if (pool.l === BigInt(0)) return alert("Error: Liquidity is 0 in this range.");
+
+    let oldSqrtP = pool.sqrtP;
+    if (isT0) {
+        pool.sqrtP = (pool.l * pool.sqrtP * Q96) / (pool.l * Q96 + netIn * pool.sqrtP);
+        pool.fg0 += (fee * Q128 / pool.l);
+    } else {
+        pool.sqrtP = pool.sqrtP + (netIn * Q96 / pool.l);
+        pool.fg1 += (fee * Q128 / pool.l);
+    }
+
+    const amtOut = isT0 ? (pool.l * (oldSqrtP - pool.sqrtP) / Q96) : (pool.l * (pool.sqrtP - oldSqrtP) * Q96 / (oldSqrtP * pool.sqrtP));
+
+    addHistory(`🔄 <b>${user}</b> swapped <b>${amtInValue.toFixed(4)} ${isT0 ? pool.t0 : pool.t1}</b> for <b>${fromBig(amtOut).toFixed(4)} ${isT0 ? pool.t1 : pool.t0}</b>`);
+    updatePoolL();
+    updateUI();
+}
+
+function updatePoolL() {
+    let totalL = BigInt(0);
+    const curP = bigSqrtToPrice(pool.sqrtP);
+    pool.positions.forEach(p => {
+        if (curP >= p.pMin && curP <= p.pMax) totalL += p.L;
+    });
+    pool.l = totalL;
+}
+
+function addLP() {
+    const name = document.getElementById('lp-user').value || "LP_" + (pool.positions.length + 1);
+    const pMin = parseFloat(document.getElementById('lp-min').value);
+    const pMax = parseFloat(document.getElementById('lp-max').value);
+    const amtAValue = parseFloat(document.getElementById('lp-amt').value);
+    const amtA = toBig(amtAValue);
+
+    const sp = pool.sqrtP;
+    const sa = sqrtPriceToBig(pMin);
+    const sb = sqrtPriceToBig(pMax);
+    let L;
+    
+    if (sp <= sa) L = amtA * sa * sb / (Q96 * (sb - sa));
+    else if (sp >= sb) L = toBig(1); // Not handled in simplified amtA-only mint
+    else L = amtA * sp * sb / (Q96 * (sb - sp));
+
+    const [realA, realB] = getAssets({L, pMin, pMax}, pool.sqrtP);
+
+    pool.positions.push({
+        name, pMin, pMax, L,
+        initA: realA, initB: realB,
+        fg0Last: pool.fg0, fg1Last: pool.fg1
+    });
+    
+    addHistory(`💎 <b>${name}</b> added liquidity range [${pMin}, ${pMax}] | Deposit: ${fromBig(realA).toFixed(4)} ${pool.t0}, ${fromBig(realB).toFixed(4)} ${pool.t1}`);
+    updatePoolL();
+    updateUI();
+}
+
+let activeWithdrawIdx = -1;
+function showWithdraw(idx) {
+    activeWithdrawIdx = idx;
+    const p = pool.positions[idx];
+    const [a0, a1] = getAssets(p, pool.sqrtP);
+    const f0 = (pool.fg0 - p.fg0Last) * p.L / Q128;
+    const f1 = (pool.fg1 - p.fg1Last) * p.L / Q128;
+    const curPrice = bigSqrtToPrice(pool.sqrtP);
+
+    document.getElementById('withdraw-modal').classList.remove('hidden');
+    document.getElementById('wd-range-tag').innerText = `Range: ${p.pMin} - ${p.pMax}`;
+    document.getElementById('wd-liq-value').innerText = fromBig(p.L).toFixed(8);
+    document.getElementById('wd-initial-details').innerHTML = `${fromBig(p.initA).toFixed(6)} ${pool.t0}<br>${fromBig(p.initB).toFixed(6)} ${pool.t1}`;
+    document.getElementById('wd-principal-details').innerHTML = `${fromBig(a0).toFixed(6)} ${pool.t0}<br>${fromBig(a1).toFixed(6)} ${pool.t1}`;
+    document.getElementById('wd-fee-details').innerHTML = `${fromBig(f0).toFixed(8)} ${pool.t0}<br>${fromBig(f1).toFixed(8)} ${pool.t1}`;
+    document.getElementById('wd-exit-total').innerText = `${fromBig(a0+f0).toFixed(6)} ${pool.t0} & ${fromBig(a1+f1).toFixed(6)} ${pool.t1}`;
+}
+
+function confirmWithdraw() {
+    const p = pool.positions[activeWithdrawIdx];
+    addHistory(`📤 <b>${p.name}</b> fully withdrew position.`);
+    pool.positions.splice(activeWithdrawIdx, 1);
+    closeWithdraw();
+    updatePoolL();
+    updateUI();
+}
+
+function closeWithdraw() { document.getElementById('withdraw-modal').classList.add('hidden'); }
+
+function addHistory(msg) {
+    const div = document.createElement('div');
+    div.className = "p-3 bg-slate-800/40 rounded-xl border border-slate-700/50 flex items-center gap-3";
+    div.innerHTML = `<span class="text-[10px] opacity-30 font-mono">${new Date().toLocaleTimeString()}</span><div class="text-xs">${msg}</div>`;
+    document.getElementById('tx-history').prepend(div);
+}
+
+function renderLPTables() {
+    const container = document.getElementById('lp-rows');
+    container.innerHTML = pool.positions.map((p, i) => {
+        const inRange = bigSqrtToPrice(pool.sqrtP) >= p.pMin && bigSqrtToPrice(pool.sqrtP) <= p.pMax;
+        const f0 = (pool.fg0 - p.fg0Last) * p.L / Q128;
+        const f1 = (pool.fg1 - p.fg1Last) * p.L / Q128;
+        return `
+            <tr class="hover:bg-slate-800/50 ${inRange ? 'text-white' : 'text-slate-500'}">
+                <td class="p-4 font-bold">
+                    <div class="flex items-center gap-2">
+                        <div class="w-1.5 h-1.5 rounded-full ${inRange ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]' : 'bg-slate-700'}"></div>
+                        ${p.name}
+                    </div>
+                </td>
+                <td class="p-4 mono text-[10px]">${p.pMin} - ${p.pMax}</td>
+                <td class="p-4 text-right mono">${fromBig(p.L).toFixed(6)}</td>
+                <td class="p-4 text-right text-emerald-400 font-bold">
+                    ${fromBig(f0+f1) > 0 ? (fromBig(f0+f1)).toFixed(8) : '0.00'} <span class="text-[8px] text-slate-500">VAL</span>
+                </td>
+                <td class="p-4 text-center">
+                    <button onclick="showWithdraw(${i})" class="text-pink-500 hover:text-pink-400 font-bold uppercase tracking-tighter hover:underline">Manage</button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+let chart;
+function renderChart() {
+    const ctx = document.getElementById('mainChart').getContext('2d');
+    const labels = [], data = [];
+    const minP = pool.price * 0.4;
+    const maxP = pool.price * 1.6;
+    for(let i = minP; i <= maxP; i += (maxP-minP)/40) {
+        labels.push(i.toFixed(0));
+        data.push(Number(fromBig(pool.positions.reduce((acc, p) => (i >= p.pMin && i <= p.pMax ? acc + p.L : acc), BigInt(0)))));
+    }
+    if(chart) chart.destroy();
+    chart = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets: [{ label: 'Liquidity Depth', data, borderColor: '#ec4899', stepped: true, fill: true, backgroundColor: 'rgba(236, 72, 153, 0.1)', borderWidth: 2, pointRadius: 0 }] },
+        options: { 
+            maintainAspectRatio: false, 
+            plugins: { legend: { display: false } }, 
+            scales: { 
+                y: { display: false }, 
+                x: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#475569', font: { size: 9 } } } 
+            } 
+        }
+    });
+}
+</script>
+</body>
+</html>
